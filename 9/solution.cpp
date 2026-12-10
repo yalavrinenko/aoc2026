@@ -2,10 +2,13 @@
 // Created by yalavrinenko on 02.12.2020.
 //
 #include "../main.hpp"
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <fmt/color.h>
 #include <fmt/core.h>
+#include <format>
+#include <print>
 #include <ranges>
 #include <regex>
 #include <stdexcept>
@@ -14,6 +17,7 @@
 #include <sys/types.h>
 #include <system_error>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 struct AOC_Output {
@@ -24,9 +28,9 @@ struct AOC_Output {
 };
 
 enum class State {
-  Unwired,
-  Wired,
-  Unknown,
+  Unwired = 0,
+  Wired = 1,
+  Unknown = 2,
 };
 
 struct Cell {
@@ -67,32 +71,35 @@ struct Cell {
     return count;
   }
 
+  auto v(State s) { return std::to_underlying(s); }
+  auto s(uint s) { return s == 0 ? State::Unwired : State::Wired; }
+
   std::vector<Cell> get_candidates() {
-    // If Unknown point more than 2, we should make a combination of all
-    // possible states where we have 2 wired and 2 unwired
+    std::vector<int> mask{0, 0, 1, 1};
     std::vector<Cell> candidates;
-    if (unknown_count() > 2) {
-      const uint32_t unknown_count = this->unknown_count();
-      for (uint32_t mask = 0; mask < (1u << unknown_count); ++mask) {
-        Cell candidate = *this;
-        uint32_t unknown_index = 0;
-        State *edges[] = {&candidate.left, &candidate.up, &candidate.right,
-                          &candidate.down};
 
-        for (auto *edge : edges) {
-          if (*edge == State::Unknown) {
-            *edge = (mask & (1u << unknown_index)) != 0 ? State::Wired
-                                                        : State::Unwired;
-            ++unknown_index;
-          }
-        }
+    do {
+      Cell c = {State::Unknown, State::Unknown, State::Unknown, State::Unknown};
+      c.left = (left == State::Unknown)
+                   ? s(mask[0])
+                   : (left == s(mask[0]) ? left : State::Unknown);
 
-        if (!candidate.has_unknown() && candidate.wired_count() == 2 &&
-            candidate.unwired_count() == 2) {
-          candidates.push_back(candidate);
-        }
+      c.up = (up == State::Unknown) ? s(mask[1])
+                                    : (up == s(mask[1]) ? up : State::Unknown);
+
+      c.right = (right == State::Unknown)
+                    ? s(mask[2])
+                    : (right == s(mask[2]) ? right : State::Unknown);
+
+      c.down = (down == State::Unknown)
+                   ? s(mask[3])
+                   : (down == s(mask[3]) ? down : State::Unknown);
+
+      if (!c.has_unknown()) {
+        candidates.emplace_back(c);
       }
-    }
+    } while (std::next_permutation(mask.begin(), mask.end()));
+
     return candidates;
   }
 };
@@ -207,11 +214,57 @@ class AOCDaySolution
   }
 
   bool search_single_wire_chain(WireMap &map,
-                                std::vector<std::string> &char_map, uint x,
-                                uint y, uint length, uint origin_x,
-                                uint origin_y) {
+                                std::vector<std::string> &char_map,
+                                std::vector<std::vector<bool>> visited, uint x,
+                                uint y, uint length, uint target_length) {
+    if (x == 0 && y == 0) {
+      if (length == target_length + 1)
+        return true;
+      if (length != 1)
+        return false;
+    }
 
-    return true;
+    if (visited[x][y])
+      return false;
+
+    visited[x][y] = 1;
+
+    auto next_cell = find_cell(x, y, map, false);
+
+    auto candidates = next_cell.get_candidates();
+
+    auto curr = map[x][y];
+    auto curr_c = char_map[x][y];
+
+    for (auto c : candidates) {
+      std::vector<std::pair<uint, uint>> moves;
+
+      if (c.left == State::Wired)
+        moves.emplace_back(x, y - 1);
+      if (c.right == State::Wired)
+        moves.emplace_back(x, y + 1);
+      if (c.up == State::Wired)
+        moves.emplace_back(x - 1, y);
+      if (c.down == State::Wired)
+        moves.emplace_back(x + 1, y);
+
+      for (auto [nx, ny] : moves) {
+        map[x][y] = c;
+        char_map[x][y] = char_by_cell(c);
+
+        auto res = search_single_wire_chain(map, char_map, visited, nx, ny,
+                                            length + 1, target_length);
+        if (res == true)
+          return true;
+
+        map[x][y] = curr;
+        char_map[x][y] = curr_c;
+      }
+    }
+
+    visited[x][y] = 0;
+
+    return false;
   }
 
   void print_char_map(std::vector<std::string> const &char_map) {
@@ -256,9 +309,26 @@ class AOCDaySolution
       }
     }
 
-    search_single_wire_chain(map, char_map);
+    while (wiring_pass(map, char_map)) {
+    }
 
-    print_char_map(char_map);
+    std::vector<std::vector<bool>> visited(
+        map.size(), std::vector<bool>(map.front().size(), false));
+
+    uint64_t target = 0;
+    for (auto i : vw::iota(0u, char_map.size())) {
+      for (auto j : vw::iota(0u, char_map[i].size())) {
+        if (char_map[i][j] != '#')
+          ++target;
+      }
+    }
+
+    auto res =
+        search_single_wire_chain(map, char_map, visited, 0, 0, 1, target);
+
+    std::print("Find: {}\n", res);
+
+    // print_char_map(char_map);
 
     uint64_t score = 0;
 
